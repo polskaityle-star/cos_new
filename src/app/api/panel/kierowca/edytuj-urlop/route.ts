@@ -122,10 +122,18 @@ export async function POST(req: Request) {
     revalidatePath("/panel/zarzad");
 
     const referer = req.headers.get("referer");
+    let targetPath = "/panel/kierowca";
     if (referer) {
-      return NextResponse.redirect(referer, 303);
+      try {
+        const refUrl = new URL(referer);
+        if (refUrl.pathname.startsWith("/panel/zarzad")) {
+          targetPath = "/panel/zarzad";
+        }
+      } catch {
+        // ignoruj nieprawidłowy nagłówek Referer
+      }
     }
-    return NextResponse.redirect(new URL("/panel/kierowca", req.url), 303);
+    return NextResponse.redirect(new URL(targetPath, req.url), 303);
   } catch (error) {
     console.error("EDIT VACATION ERROR", error);
     return NextResponse.json({ message: "Błąd serwera podczas edycji urlopu." }, { status: 500 });
