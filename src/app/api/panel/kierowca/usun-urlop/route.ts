@@ -40,6 +40,12 @@ export async function POST(req: Request) {
     if (vacationReq.userId !== session.user.id || vacationReq.type !== "URLOP") {
       return NextResponse.json({ message: "Brak uprawnień do usunięcia tego wniosku" }, { status: 403 });
     }
+    if (vacationReq.status !== "PENDING") {
+      return NextResponse.json(
+        { message: "Możesz usunąć wniosek urlopowy wyłącznie w statusie oczekującym (PENDING)." },
+        { status: 400 }
+      );
+    }
   }
 
   await prisma.driverRequest.delete({

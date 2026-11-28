@@ -1,12 +1,24 @@
 import { assertSameOrigin } from "@/lib/csrf";
+import { detectUploadKind } from "@/lib/files";
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
 const ALLOWED_GET_MIME = ["image/png", "image/jpeg", "image/webp", "image/gif"];
-const ALLOWED_REDIRECT_HOSTS = ["cdn.discordapp.com", "media.discordapp.net"];
+const ALLOWED_REDIRECT_HOSTS = ["cdn.discordapp.com", "media.discordapp.net", "images.unsplash.com"];
 const MAX_AVATAR_BYTES = 1.5 * 1024 * 1024; // ~1.5 MB
+const MAX_AVATAR_URL_LENGTH = 512;
+
+function isValidImageBufferForMime(buffer: Buffer, mime: string): boolean {
+  if (buffer.length === 0) return false;
+  if (mime === "image/gif") {
+    const header = buffer.subarray(0, 6).toString("ascii");
+    return header === "GIF87a" || header === "GIF89a";
+  }
+  const detected = detectUploadKind(buffer);
+  return Boolean(detected && `image/${detected}` === mime);
+}
 
 export async function GET(req: Request) {
   try {
@@ -66,6 +78,12 @@ export async function GET(req: Request) {
         }
 
         const buffer = Buffer.from(base64Data, "base64");
+        if (!isValidImageBufferForMime(buffer, mime)) {
+          return new NextResponse("Nieprawidłowa zawartość obrazu", {
+            status: 400,
+            headers: { "X-Content-Type-Options": "nosniff" },
+          });
+        }
 
         return new NextResponse(buffer, {
           headers: {
@@ -108,21 +126,47 @@ export async function POST(req: Request) {
 
     const trimmed = avatar.trim();
 
-    // Akceptujemy tylko data:image/(png|jpeg|webp|gif);base64,... albo URL https://
-    const isHttps = trimmed.startsWith("https://");
-    const isSafeDataUri = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(trimmed);
-
-    if (!isHttps && !isSafeDataUri) {
-      return NextResponse.json(
-        { message: "Niedozwolony format awatara. Dozwolone wyłącznie https:// lub data:image/(png|jpeg|webp|gif);base64." },
-        { status: 400 }
-      );
+    // Akceptujemy wyłącznie dozwolone hosty https:// (do 512 znaków) lub bezpieczne data URI obrazów
+    let isValidHttps = false;
+    if (trimmed.startsWith("https://")) {
+      if (trimmed.length > MAX_AVATAR_URL_LENGTH) {
+        return NextResponse.json(
+          { message: `Adres URL awatara nie może przekraczać ${MAX_AVATAR_URL_LENGTH} znaków.` },
+          { status: 400 }
+        );
+      }
+      try {
+        const parsed = new URL(trimmed);
+        isValidHttps =
+          parsed.protocol === "https:" &&
+          !parsed.username &&
+          !parsed.password &&
+          ALLOWED_REDIRECT_HOSTS.includes(parsed.hostname);
+      } catch {
+        isValidHttps = false;
+      }
     }
 
-    // Limit rozmiaru ~1.5 MB
-    if (trimmed.length > MAX_AVATAR_BYTES * 1.4) {
+    const dataUriMatch = trimmed.match(/^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/);
+    let isValidDataUri = false;
+    if (dataUriMatch) {
+      const mime = dataUriMatch[1].toLowerCase();
+      const buffer = Buffer.from(dataUriMatch[2], "base64");
+      if (buffer.length > MAX_AVATAR_BYTES) {
+        return NextResponse.json(
+          { message: "Rozmiar awatara przekracza dopuszczalny limit (~1.5 MB)." },
+          { status: 400 }
+        );
+      }
+      isValidDataUri = isValidImageBufferForMime(buffer, mime);
+    }
+
+    if (!isValidHttps && !isValidDataUri) {
       return NextResponse.json(
-        { message: "Rozmiar awatara przekracza dopuszczalny limit (~1.5 MB)." },
+        {
+          message:
+            "Niedozwolony format awatara. Dozwolone wyłącznie linki https:// (Discord / Unsplash) lub obrazy PNG/JPEG/WebP/GIF.",
+        },
         { status: 400 }
       );
     }
@@ -132,7 +176,7 @@ export async function POST(req: Request) {
       data: { avatar: trimmed },
     });
 
-    const publicUrl = isHttps
+    const publicUrl = isValidHttps
       ? trimmed
       : `/api/panel/avatar?userId=${session.user.id}&t=${Date.now()}`;
 

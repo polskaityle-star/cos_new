@@ -30,10 +30,6 @@ export async function POST(req: Request) {
       return NextResponse.json({ message: "Nowe hasło musi mieć od 8 do 128 znaków" }, { status: 400 });
     }
 
-    if (!rateLimit(`pw:user:${username.toLowerCase()}`, 5, WINDOW_MS)) {
-      return NextResponse.json({ message: TOO_MANY }, { status: 429 });
-    }
-
     const user = await prisma.user.findFirst({
       where: { username: { equals: username, mode: "insensitive" } },
     });
@@ -45,6 +41,10 @@ export async function POST(req: Request) {
     const { ok } = await verifyPassword(oldPassword, user.password);
     if (!ok) {
       return NextResponse.json({ message: GENERIC_ERROR }, { status: 400 });
+    }
+
+    if (!rateLimit(`pw:user:${user.username.toLowerCase()}`, 5, WINDOW_MS)) {
+      return NextResponse.json({ message: TOO_MANY }, { status: 429 });
     }
 
     // Zmieniamy WYŁĄCZNIE hasło. Rola i status zostają bez zmian.

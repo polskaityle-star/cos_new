@@ -13,6 +13,7 @@ declare module "next-auth" {
       assignedVehicleId?: string | null
       discordId?: string | null
       discordUsername?: string | null
+      suspended?: boolean
     } & DefaultSession["user"]
   }
 
@@ -27,12 +28,14 @@ declare module "next-auth" {
     assignedVehicleId?: string | null
     discordId?: string | null
     discordUsername?: string | null
+    suspended?: boolean
   }
 }
 
 declare module "next-auth/jwt" {
   interface JWT {
     verifiedAt?: number
+    suspended?: boolean
   }
 }
 

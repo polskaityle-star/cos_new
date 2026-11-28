@@ -1052,63 +1052,6 @@ export default async function DriverPanel() {
                           {req.responseNotes}
                         </div>
                       )}
-                      {req.type === "URLOP" && (
-                        <div className="pt-1.5 flex flex-wrap items-center justify-end gap-1.5 border-t border-slate-800 mt-1.5">
-                          <details className="text-xs">
-                            <summary className="bg-amber-600/80 hover:bg-amber-600 text-white px-2 py-0.5 rounded text-[11px] font-semibold transition-colors flex items-center gap-1 cursor-pointer list-none">
-                              ✏️ Edytuj urlop
-                            </summary>
-                            <form action="/api/panel/kierowca/edytuj-urlop" method="POST" className="mt-2 p-2.5 bg-slate-950 border border-slate-700 rounded-lg space-y-2 text-left w-64 shadow-xl">
-                              <input type="hidden" name="requestId" value={req.id} />
-                              <div>
-                                <label className="block text-[10px] text-slate-400 mb-0.5">Od kiedy:</label>
-                                <input
-                                  type="date"
-                                  name="dateStart"
-                                  required
-                                  defaultValue={req.dateStart ? new Date(req.dateStart).toISOString().split("T")[0] : ""}
-                                  className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"
-                                />
-                              </div>
-                              <div>
-                                <label className="block text-[10px] text-slate-400 mb-0.5">Do kiedy:</label>
-                                <input
-                                  type="date"
-                                  name="dateEnd"
-                                  required
-                                  defaultValue={req.dateEnd ? new Date(req.dateEnd).toISOString().split("T")[0] : ""}
-                                  className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"
-                                />
-                              </div>
-                              <div>
-                                <label className="block text-[10px] text-slate-400 mb-0.5">Powód urlopu:</label>
-                                <input
-                                  type="text"
-                                  name="reason"
-                                  defaultValue={req.reason || ""}
-                                  placeholder="np. Zmiana terminu wyjazdu"
-                                  className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"
-                                />
-                              </div>
-                              <button
-                                type="submit"
-                                className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-1 px-2 rounded text-xs transition cursor-pointer"
-                              >
-                                💾 Zapisz zmiany
-                              </button>
-                            </form>
-                          </details>
-
-                          <form action={`/api/panel/kierowca/usun-urlop?requestId=${req.id}`} method="POST">
-                            <button
-                              type="submit"
-                              className="bg-red-600/70 hover:bg-red-600 text-white px-2 py-0.5 rounded text-[11px] font-semibold transition-colors flex items-center gap-1 cursor-pointer"
-                            >
-                              🗑️ Usuń urlop
-                            </button>
-                          </form>
-                        </div>
-                      )}
                       <div className="text-[10px] text-slate-500 mt-1">
                         Złożono: {new Date(req.createdAt).toLocaleDateString("pl-PL")}
                       </div>
