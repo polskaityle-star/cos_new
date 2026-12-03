@@ -1,7 +1,6 @@
 import { assertSameOrigin } from "@/lib/csrf";
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
+import { requireActiveDriverSession } from "@/lib/guards";
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 import { isUserAdminOrOwner } from "@/lib/roles";
@@ -13,10 +12,9 @@ export async function POST(req: Request) {
   if (csrfError) return csrfError;
 
   try {
-    const session = await getServerSession(authOptions);
-    if (!session || !session.user) {
-      return NextResponse.json({ message: "Brak autoryzacji" }, { status: 401 });
-    }
+    const guard = await requireActiveDriverSession();
+    if (!guard.ok) return guard.response;
+    const session = guard.session;
 
     const formData = await req.formData();
     const requestId = formData.get("requestId") as string;

@@ -6,6 +6,7 @@ import Link from "next/link";
 import { sortBrigades, getDayLabel, getDayBadgeClass, isPeakBrigade, getBrigadeTypeBadgeClass } from "@/lib/brigades";
 import { getRoleLabel, getRoleBadgeClass, canAccessManagementPanel } from "@/lib/roles";
 import { isSafeImageUrl } from "@/lib/files";
+import { computeMissedDutyStats } from "@/lib/suspension";
 import DriverEtatModal from "@/components/DriverEtatModal";
 import AvatarManager from "@/components/AvatarManager";
 import DriverRequestForm from "@/components/DriverRequestForm";
@@ -111,41 +112,16 @@ export default async function DriverPanel() {
     ? allVehicles.filter((v) => v.carrier === driverCarrier)
     : allVehicles;
 
-  // Wymóg 10 i 11: Niezaliczone służby (data z przeszłości bez zatwierdzonego raportu)
+  // Wymóg 10 i 11: Niezaliczone służby (pomija CANCELLED oraz raporty ACCEPTED/PENDING)
   // Służby dodatkowe z zatwierdzonym raportem odliczają się od niezaliczonych służb (1:1)
-  const now = new Date();
-  const todayStr = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Warsaw" }).format(now);
+  const {
+    grossMissedCount,
+    compensatedExtraCount,
+    netUnfulfilledCount: unfulfilledCount,
+  } = computeMissedDutyStats(duties);
 
-  const grossMissedDuties = duties.filter((d) => {
-    const dDateStr = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Warsaw" }).format(new Date(d.date));
-    const isExtraDuty = Boolean(d.isExtra || d.notes?.toLowerCase().includes("dodatkow"));
-    if (dDateStr < todayStr && !isExtraDuty) {
-      const isAccepted = d.report?.status === "ACCEPTED";
-      return !isAccepted;
-    }
-    return false;
-  });
-
-  const compensatedExtraDuties = duties.filter((d) => {
-    const isExtraDuty = Boolean(d.isExtra || d.notes?.toLowerCase().includes("dodatkow"));
-    return isExtraDuty && d.report?.status === "ACCEPTED";
-  });
-
-  const netUnfulfilledCount = Math.max(0, grossMissedDuties.length - compensatedExtraDuties.length);
-  const unfulfilledCount = netUnfulfilledCount;
-
-  // Wymóg 5: Przy 10 niezaliczonych służbach konto zostaje zawieszone, a stały pojazd odebrany (etat bez zmian)
-  let isSuspended = currentUser?.suspended || unfulfilledCount >= 10;
-  if (unfulfilledCount >= 10 && (!currentUser?.suspended || currentUser?.assignedVehicleId)) {
-    await prisma.user.update({
-      where: { id: session.user.id },
-      data: {
-        suspended: true,
-        assignedVehicleId: null,
-      },
-    });
-    isSuspended = true;
-  }
+  // Wymóg 5: Stan zawieszenia czytany wyłącznie z bazy (automatyczne zawieszanie wykonuje reviewReport oraz cron)
+  const isSuspended = Boolean(currentUser?.suspended);
 
   const scheduledDuties = duties.filter((d) => d.status === "SCHEDULED");
   const completedDuties = duties.filter((d) => d.status === "COMPLETED");
@@ -239,7 +215,7 @@ export default async function DriverPanel() {
               <span className="text-2xl">🚫</span> KONTO KIEROWCY ZAWIESZONE ({unfulfilledCount} niezaliczonych służb netto)
             </div>
             <p className="text-xs text-red-300">
-              Przekroczono limit 10 niezaliczonych służb (Zaległe z przeszłości: {grossMissedDuties.length}, odrobione przez dodatkowe służby: {compensatedExtraDuties.length}).
+              Przekroczono limit 10 niezaliczonych służb (Zaległe z przeszłości: {grossMissedCount}, odrobione przez dodatkowe służby: {compensatedExtraCount}).
               Zgodnie z regulaminem Twój stały pojazd został zwolniony (Twój etat pozostaje bez zmian).
               Aby odblokować możliwość wykonywania służb, musisz złożyć poniżej <b>Wniosek o odwieszenie konta</b> do Zarządu.
             </p>
@@ -259,7 +235,7 @@ export default async function DriverPanel() {
             </div>
             <p className="text-xs text-amber-300">
               Zalecamy jak najszybsze nadrobienie zaległości poprzez złożenie <b>Wniosku o dodatkową służbę</b> (każda zaliczona służba dodatkowa redukuje liczbę zaległości o 1).
-              Zaległe z przeszłości: <b>{grossMissedDuties.length}</b>, odrobione przez służby dodatkowe: <b>{compensatedExtraDuties.length}</b>. Pamiętaj: przy 10 niezaliczonych służbach konto zostanie automatycznie zawieszone!
+              Zaległe z przeszłości: <b>{grossMissedCount}</b>, odrobione przez służby dodatkowe: <b>{compensatedExtraCount}</b>. Pamiętaj: przy 10 niezaliczonych służbach konto zostanie automatycznie zawieszone!
             </p>
           </div>
           <a
@@ -269,10 +245,10 @@ export default async function DriverPanel() {
             Złóż wniosek o dodatkową służbę &darr;
           </a>
         </div>
-      ) : compensatedExtraDuties.length > 0 && grossMissedDuties.length > 0 ? (
+      ) : compensatedExtraCount > 0 && grossMissedCount > 0 ? (
         <div className="bg-emerald-950/60 border border-emerald-600/70 p-4 rounded-xl text-emerald-200 text-xs flex items-center justify-between gap-4">
           <span>
-            ℹ️ <b>Status bilansu służb:</b> Zaległe z przeszłości: {grossMissedDuties.length}, odrobione przez zaliczone służby dodatkowe: {compensatedExtraDuties.length} (Pozostało do odrobienia netto: {unfulfilledCount}).
+            ℹ️ <b>Status bilansu służb:</b> Zaległe z przeszłości: {grossMissedCount}, odrobione przez zaliczone służby dodatkowe: {compensatedExtraCount} (Pozostało do odrobienia netto: {unfulfilledCount}).
           </span>
         </div>
       ) : null}

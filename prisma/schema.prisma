@@ -52,7 +52,7 @@ model Vehicle {
 
 model Line {
   id               String            @id @default(cuid())
-  number           String
+  number           String            @unique
   carrier          String?           // VMPK, VBP (przypisany przewoźnik)
   startStop        String?           @default("")
   endStop          String?           @default("")
@@ -66,7 +66,7 @@ model Line {
 model BrigadeSchedule {
   id                  String   @id @default(cuid())
   lineId              String
-  line                Line     @relation(fields: [lineId], references: [id], onDelete: Cascade)
+  line                Line     @relation(fields: [lineId], references: [id], onDelete: Restrict)
   carrier             String?  // VMPK, VBP (opcjonalny dedykowany przewoźnik)
   brigadeType         String?  @default("NORMALNA") // "NORMALNA" (całodzienna) lub "SZCZYTOWA" (dwurazowa)
   brigadeNumber       String   // np. "34/1", "Brygada 2"
@@ -88,6 +88,9 @@ model BrigadeSchedule {
   driverChanges       String?  // Przesiadki kierowców / podmiany (np. "Przesiadka na Żytniej o 09:30")
   notes               String?  // Uwagi
   createdAt           DateTime @default(now())
+
+  @@unique([lineId, brigadeNumber])
+  @@index([lineId])
 }
 
 model Duty {
@@ -95,7 +98,7 @@ model Duty {
   userId               String
   user                 User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   lineId               String
-  line                 Line     @relation(fields: [lineId], references: [id], onDelete: Cascade)
+  line                 Line     @relation(fields: [lineId], references: [id], onDelete: Restrict)
   vehicleId            String?
   vehicle              Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
   replacementVehicleId String?
@@ -107,6 +110,10 @@ model Duty {
   isExtra              Boolean  @default(false) // Służba dodatkowa (odrabiająca niezaliczone służby)
   status               String   @default("SCHEDULED") // SCHEDULED, COMPLETED, CANCELLED, MISSED
   report               Report?
+
+  @@index([userId, date])
+  @@index([vehicleId, date])
+  @@index([status])
 }
 
 model Report {
@@ -136,6 +143,9 @@ model DriverRequest {
   status        String    @default("PENDING") // PENDING, ACCEPTED, REJECTED
   responseNotes String?   // Notatka zarządu
   createdAt     DateTime  @default(now())
+
+  @@index([userId, status])
+  @@index([status, createdAt])
 }
 
 model VehicleDefect {
@@ -153,6 +163,9 @@ model VehicleDefect {
   adminNotes    String?   // Notatka zarządu / warsztatu
   status        String    @default("NOWE") // NOWE, WARSZTAT, NAPRAWIONE, ODRZUCONE
   createdAt     DateTime  @default(now())
+
+  @@index([vehicleId, status])
+  @@index([status, createdAt])
 }
 
 model ContactMessage {
@@ -180,4 +193,6 @@ model DriverNotification {
   repliedAt DateTime? // Data nadesłania odpowiedzi
   replyBy   String?   // Kto odpowiedział (np. "Godksawiss", "kierowca1")
   createdAt DateTime  @default(now())
+
+  @@index([userId, direction, createdAt])
 }

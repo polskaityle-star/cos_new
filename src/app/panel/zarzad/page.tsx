@@ -53,6 +53,15 @@ export default async function AdminPanel({
     redirect("/panel/kierowca");
   }
 
+  const currentDbUser = await prisma.user.findUnique({
+    where: { id: session.user.id },
+    include: { assignedVehicle: true },
+  });
+
+  if (!currentDbUser || currentDbUser.status !== "ACCEPTED" || currentDbUser.suspended || !canAccessManagementPanel(currentDbUser.role, currentDbUser.username)) {
+    redirect("/panel/kierowca");
+  }
+
   const resolvedParams = searchParams ? await searchParams : {};
   const {
     error,
@@ -67,16 +76,15 @@ export default async function AdminPanel({
     prefillReqId,
   } = resolvedParams;
 
-  const userRole = session.user.role || "KIEROWCA";
-  const canUsers = canManageUsers(userRole, userName);
-  const canLines = canManageLines(userRole, userName);
-  const canFleet = canManageFleet(userRole, userName);
-  const canDuties = canManageDuties(userRole, userName);
-  const canReqs = canManageRequests(userRole, userName);
-  const canReplaceVeh = canAssignReplacementVehicle(userRole, userName);
+  const userRole = currentDbUser.role || "KIEROWCA";
+  const canUsers = canManageUsers(userRole, currentDbUser.username);
+  const canLines = canManageLines(userRole, currentDbUser.username);
+  const canFleet = canManageFleet(userRole, currentDbUser.username);
+  const canDuties = canManageDuties(userRole, currentDbUser.username);
+  const canReqs = canManageRequests(userRole, currentDbUser.username);
+  const canReplaceVeh = canAssignReplacementVehicle(userRole, currentDbUser.username);
 
   const [
-    currentDbUser,
     pendingUsers,
     allLines,
     allVehicles,
@@ -91,10 +99,6 @@ export default async function AdminPanel({
     rawBrigadeSchedules,
     driverNotifications,
   ] = await Promise.all([
-    prisma.user.findUnique({
-      where: { id: session.user.id },
-      include: { assignedVehicle: true },
-    }),
     prisma.user.findMany({
       where: { status: "PENDING" },
       orderBy: { createdAt: "desc" },

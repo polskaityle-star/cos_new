@@ -1,7 +1,6 @@
 import { assertSameOrigin } from "@/lib/csrf";
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
+import { requireManagementSession } from "@/lib/guards";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { canManageUsers } from "@/lib/roles";
@@ -12,11 +11,9 @@ export async function POST(req: Request) {
   if (csrfError) return csrfError;
 
   try {
-    const session = await getServerSession(authOptions);
-
-    if (!session || !session.user || !canManageUsers(session.user.role)) {
-      return NextResponse.json({ message: "Brak uprawnień" }, { status: 403 });
-    }
+    const guard = await requireManagementSession(canManageUsers);
+    if (!guard.ok) return guard.response;
+    const session = guard.session;
 
     const { searchParams } = new URL(req.url);
     const userId = searchParams.get("userId");

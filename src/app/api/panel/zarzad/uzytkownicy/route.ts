@@ -1,7 +1,6 @@
 import { assertSameOrigin } from "@/lib/csrf";
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
+import { requireManagementSession } from "@/lib/guards";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -12,11 +11,9 @@ export async function POST(req: Request) {
   const csrfError = assertSameOrigin(req);
   if (csrfError) return csrfError;
 
-  const session = await getServerSession(authOptions);
-
-  if (!session || !session.user || !canManageUsers(session.user.role)) {
-    return NextResponse.json({ message: "Brak uprawnień do zarządzania użytkownikami" }, { status: 403 });
-  }
+  const guard = await requireManagementSession(canManageUsers, "Brak uprawnień do zarządzania użytkownikami");
+  if (!guard.ok) return guard.response;
+  const session = guard.session;
 
   const formData = await req.formData();
   const userId = formData.get("userId") as string;
@@ -67,8 +64,11 @@ export async function POST(req: Request) {
     }
   }
 
-  if (!finalBadge || user.role !== newRole) {
-    finalBadge = await generateUniqueBadgeNumber(newRole, prisma);
+  if (!finalBadge) {
+    finalBadge =
+      user.role !== newRole || !user.badgeNumber
+        ? await generateUniqueBadgeNumber(newRole, prisma)
+        : user.badgeNumber;
   }
 
   await prisma.user.update({

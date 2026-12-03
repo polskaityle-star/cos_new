@@ -2,6 +2,7 @@ import { assertSameOrigin } from "@/lib/csrf";
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
+import { isUserSuspendedOrInactiveInDb } from "@/lib/guards";
 import { COLORS, DiscordChannel, sendToChannel } from "@/lib/discord";
 import { canAccessManagementPanel, getRoleLabel } from "@/lib/roles";
 import { rateLimit } from "@/lib/rateLimit";
@@ -22,6 +23,13 @@ export async function POST(req: Request) {
   const session = await getServerSession(authOptions);
   if (!session?.user) {
     return NextResponse.json({ message: "Musisz być zalogowany, aby wysyłać wiadomości na Discord." }, { status: 401 });
+  }
+
+  if (await isUserSuspendedOrInactiveInDb(session.user.id)) {
+    return NextResponse.json(
+      { message: "Twoje konto jest zawieszone lub nieaktywne. Nie możesz wysyłać wiadomości na Discord." },
+      { status: 403 }
+    );
   }
 
   // Rate limit: 10 na minutę na użytkownika

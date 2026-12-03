@@ -323,7 +323,7 @@ Wszystkie zmienne konfiguracyjne aplikacji definiowane są w pliku `.env` (lokal
 
 | Zmienna | Wymagana | Opis i przeznaczenie |
 | :--- | :---: | :--- |
-| `DATABASE_URL` | **Tak** | Ciąg połączeniowy do bazy danych PostgreSQL (np. Neon: `postgresql://user:pass@ep-xyz.eu-central-1.aws.neon.tech/neondb?sslmode=require`). |
+| `DATABASE_URL` | **Tak** | Ciąg połączeniowy do bazy danych PostgreSQL (np. Neon: `postgresql://user:pass@ep-xyz-pooler.eu-central-1.aws.neon.tech/neondb?sslmode=require&pgbouncer=true&connection_limit=1`). **W środowisku serverless (Vercel) używaj hosta z `-pooler`**, aby uniknąć wyczerpania limitu połączeń. Do migracji/baseline (`prisma migrate`) użyj połączenia bezpośredniego (bez `-pooler`). |
 | `NEXTAUTH_SECRET` | **Tak** | 32-bajtowy klucz szyfrowania tokenów sesyjnych JWT. Wymagany przez NextAuth oraz `src/proxy.ts`. Wygenerowanie: `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`. |
 | `NEXTAUTH_URL` | **Tak** | Pełny kanoniczny adres URL aplikacji (np. `https://twoja-domena.vercel.app` lub `http://localhost:3000`). |
 | `DISCORD_CLIENT_ID` | Opcjonalna | Application ID z Discord Developer Portal. Wykorzystywany do logowania OAuth2 oraz powiązania konta. |
@@ -334,7 +334,8 @@ Wszystkie zmienne konfiguracyjne aplikacji definiowane są w pliku `.env` (lokal
 | `DISCORD_WEBHOOK_URL` | Opcjonalna | Główny/domyślny adres webhooka Discord dla powiadomień systemowych (gdy brak webhooka dedykowanego). |
 | `DISCORD_WEBHOOK_<KANAŁ>` | Opcjonalna | Dedykowane webhooki: `DISCORD_WEBHOOK_REKRUTACJA`, `DISCORD_WEBHOOK_WNIOSKI`, `DISCORD_WEBHOOK_USTERKI`, `DISCORD_WEBHOOK_RAPORTY`, `DISCORD_WEBHOOK_WIADOMOSCI`, `DISCORD_WEBHOOK_KONTAKT`. |
 | `DISCORD_ROLE_<ROLA>` | Opcjonalna | ID ról na serwerze Discord do synchronizacji: `DISCORD_ROLE_WLASCICIEL`, `DISCORD_ROLE_DYSPOZYTOR`, `DISCORD_ROLE_KIEROWNIK`, `DISCORD_ROLE_MECHANIK`, `DISCORD_ROLE_SPRAWDZAJACY`, `DISCORD_ROLE_KIEROWCA`, `DISCORD_ROLE_VMPK`, `DISCORD_ROLE_VBP`. |
-| `OWNER_SETUP_TOKEN` | Opcjonalna | Opcjonalny token inicjalizacyjny dla konfiguracji pierwszego konta właściciela. |
+| `OWNER_SETUP_TOKEN` | **Tak (pusta baza)** | Wymagany token inicjalizacyjny przy rejestracji pierwszego konta właściciela (gdy tabela `User` jest pusta). |
+| `CRON_SECRET` | **Tak (Vercel)** | Sekret autoryzujący wywołania Vercel Cron (`/api/cron/suspend-overdue`) sprawdzającego konta przekraczające 10 niezaliczonych służb. |
 
 ### Baza danych i wdrożenie
 
