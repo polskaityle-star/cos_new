@@ -2,15 +2,21 @@ import { prisma } from "./prisma";
 import { warsawTodayStr } from "./dates";
 import { COLORS, notifyUser, syncDiscordRoles } from "./discord";
 import {
+  AUTO_SUSPENSION_EXEMPT_ROLES,
   SUSPENSION_THRESHOLD,
   computeMissedDutyStats,
+  evaluateAutoSuspensionEligibility,
+  isExemptFromAutoSuspension,
   type DutyForSuspensionCheck,
   type MissedDutyStats,
 } from "./missedDuties";
 
 export {
+  AUTO_SUSPENSION_EXEMPT_ROLES,
   SUSPENSION_THRESHOLD,
   computeMissedDutyStats,
+  evaluateAutoSuspensionEligibility,
+  isExemptFromAutoSuspension,
   type DutyForSuspensionCheck,
   type MissedDutyStats,
 };
@@ -18,6 +24,7 @@ export {
 /**
  * Sprawdza jednego użytkownika i w razie osiągnięcia progu >= 10 niezaliczonych służb netto
  * zawiesza konto oraz zwalnia stały pojazd, logując każdą decyzję.
+ * Role WLASCICIEL i ZARZAD są wyłączone z automatycznego zawieszania.
  */
 export async function evaluateAndSuspendDriver(
   userId: string,
@@ -29,6 +36,7 @@ export async function evaluateAndSuspendDriver(
     select: {
       id: true,
       username: true,
+      role: true,
       status: true,
       suspended: true,
       assignedVehicleId: true,
@@ -44,12 +52,17 @@ export async function evaluateAndSuspendDriver(
     },
   });
 
-  if (!user || user.status !== "ACCEPTED") {
+  if (!user) {
     return { suspended: false, netUnfulfilledCount: 0 };
   }
 
-  const stats = computeMissedDutyStats(user.duties);
-  if (stats.netUnfulfilledCount < SUSPENSION_THRESHOLD) {
+  const decision = evaluateAutoSuspensionEligibility(user);
+  if (decision.skippedReason !== null) {
+    return { suspended: false, netUnfulfilledCount: 0 };
+  }
+
+  const { stats } = decision;
+  if (!decision.shouldSuspend) {
     return { suspended: false, netUnfulfilledCount: stats.netUnfulfilledCount };
   }
 
@@ -57,6 +70,7 @@ export async function evaluateAndSuspendDriver(
     const res = await prisma.user.updateMany({
       where: {
         id: user.id,
+        role: { notIn: [...AUTO_SUSPENSION_EXEMPT_ROLES] },
         OR: [{ suspended: false }, { assignedVehicleId: { not: null } }],
       },
       data: {
@@ -103,10 +117,13 @@ export async function suspendOverdueDrivers(): Promise<{
     where: {
       status: "ACCEPTED",
       suspended: false,
+      role: { notIn: [...AUTO_SUSPENSION_EXEMPT_ROLES] },
     },
     select: {
       id: true,
       username: true,
+      role: true,
+      status: true,
       duties: {
         select: {
           date: true,
@@ -122,32 +139,37 @@ export async function suspendOverdueDrivers(): Promise<{
   const suspendedUserIds: string[] = [];
 
   for (const user of candidates) {
-    const stats = computeMissedDutyStats(user.duties, todayStr);
-    if (stats.netUnfulfilledCount >= SUSPENSION_THRESHOLD) {
-      const updated = await prisma.user.updateMany({
-        where: { id: user.id, suspended: false },
-        data: {
-          suspended: true,
-          assignedVehicleId: null,
-        },
-      });
-      if (updated.count > 0) {
-        suspendedUserIds.push(user.id);
-        console.info(
-          `[suspension] Zawieszono konto userId=${user.id} username=${user.username} source=cron net=${stats.netUnfulfilledCount} gross=${stats.grossMissedCount} compensated=${stats.compensatedExtraCount}`
-        );
-        try {
-          await syncDiscordRoles(user.id);
-          await notifyUser(user.id, [
-            {
-              title: "Konto kierowcy zawieszone",
-              color: COLORS.bad,
-              description: `Przekroczono limit ${SUSPENSION_THRESHOLD} niezaliczonych służb netto (${stats.netUnfulfilledCount}). Stały pojazd został zwolniony. Możesz złożyć wniosek o odwieszenie (ODWIESZENIE) w panelu kierowcy lub przez Discord.`,
-            },
-          ]);
-        } catch (err) {
-          console.error("[suspension] Błąd powiadomienia Discord (cron):", (err as Error)?.message);
-        }
+    const decision = evaluateAutoSuspensionEligibility(user, todayStr);
+    if (!decision.shouldSuspend) continue;
+
+    const { stats } = decision;
+    const updated = await prisma.user.updateMany({
+      where: {
+        id: user.id,
+        suspended: false,
+        role: { notIn: [...AUTO_SUSPENSION_EXEMPT_ROLES] },
+      },
+      data: {
+        suspended: true,
+        assignedVehicleId: null,
+      },
+    });
+    if (updated.count > 0) {
+      suspendedUserIds.push(user.id);
+      console.info(
+        `[suspension] Zawieszono konto userId=${user.id} username=${user.username} source=cron net=${stats.netUnfulfilledCount} gross=${stats.grossMissedCount} compensated=${stats.compensatedExtraCount}`
+      );
+      try {
+        await syncDiscordRoles(user.id);
+        await notifyUser(user.id, [
+          {
+            title: "Konto kierowcy zawieszone",
+            color: COLORS.bad,
+            description: `Przekroczono limit ${SUSPENSION_THRESHOLD} niezaliczonych służb netto (${stats.netUnfulfilledCount}). Stały pojazd został zwolniony. Możesz złożyć wniosek o odwieszenie (ODWIESZENIE) w panelu kierowcy lub przez Discord.`,
+          },
+        ]);
+      } catch (err) {
+        console.error("[suspension] Błąd powiadomienia Discord (cron):", (err as Error)?.message);
       }
     }
   }

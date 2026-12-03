@@ -1,5 +1,7 @@
 export const SUSPENSION_THRESHOLD = 10;
 
+export const AUTO_SUSPENSION_EXEMPT_ROLES = ["WLASCICIEL", "ZARZAD"] as const;
+
 export interface DutyForSuspensionCheck {
   date: Date;
   status: string;
@@ -16,6 +18,16 @@ export interface MissedDutyStats {
 
 function getWarsawDateStr(date: Date): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Warsaw" }).format(date);
+}
+
+/**
+ * Sprawdza, czy rola użytkownika jest wyłączona z automatycznego zawieszania
+ * (Właściciel i Zarząd nie podlegają auto-zawieszeniu w cronie ani po odrzuceniu raportu).
+ */
+export function isExemptFromAutoSuspension(role?: string | null): boolean {
+  if (!role) return false;
+  const normalized = role.trim().toUpperCase();
+  return (AUTO_SUSPENSION_EXEMPT_ROLES as readonly string[]).includes(normalized);
 }
 
 /**
@@ -52,5 +64,39 @@ export function computeMissedDutyStats(
     grossMissedCount: grossMissedDuties.length,
     compensatedExtraCount: compensatedExtraDuties.length,
     netUnfulfilledCount,
+  };
+}
+
+/**
+ * Wspólna decyzja o automatycznym zawieszeniu konta (używana przez reviewReport oraz cron):
+ * pomija użytkowników niezaakceptowanych oraz role WLASCICIEL i ZARZAD.
+ */
+export function evaluateAutoSuspensionEligibility(
+  user: {
+    role?: string | null;
+    status?: string | null;
+    duties: DutyForSuspensionCheck[];
+  },
+  todayStr?: string
+): { shouldSuspend: boolean; skippedReason: "not_accepted" | "exempt_role" | null; stats: MissedDutyStats } {
+  const emptyStats: MissedDutyStats = {
+    grossMissedCount: 0,
+    compensatedExtraCount: 0,
+    netUnfulfilledCount: 0,
+  };
+
+  if (user.status !== "ACCEPTED") {
+    return { shouldSuspend: false, skippedReason: "not_accepted", stats: emptyStats };
+  }
+
+  if (isExemptFromAutoSuspension(user.role)) {
+    return { shouldSuspend: false, skippedReason: "exempt_role", stats: emptyStats };
+  }
+
+  const stats = computeMissedDutyStats(user.duties, todayStr);
+  return {
+    shouldSuspend: stats.netUnfulfilledCount >= SUSPENSION_THRESHOLD,
+    skippedReason: null,
+    stats,
   };
 }

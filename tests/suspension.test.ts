@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { computeMissedDutyStats } from "../src/lib/missedDuties.ts";
+import {
+  SUSPENSION_THRESHOLD,
+  computeMissedDutyStats,
+  evaluateAutoSuspensionEligibility,
+  isExemptFromAutoSuspension,
+} from "../src/lib/missedDuties.ts";
 
 test("computeMissedDutyStats: pomija CANCELLED, ACCEPTED i PENDING", () => {
   const today = "2026-12-03";
@@ -47,4 +52,48 @@ test("computeMissedDutyStats: służby dodatkowe 1:1 redukują zaległości (tyl
   assert.equal(stats.grossMissedCount, 3);
   assert.equal(stats.compensatedExtraCount, 1);
   assert.equal(stats.netUnfulfilledCount, 2);
+});
+
+test("auto-zawieszanie pomija role WLASCICIEL i ZARZAD nawet przy >= 10 niezaliczonych służbach", () => {
+  const today = "2026-12-03";
+  const tenMissedDuties = Array.from({ length: SUSPENSION_THRESHOLD }, (_, i) => ({
+    date: new Date(Date.UTC(2026, 10, 10 + i)),
+    status: "MISSED",
+    report: null,
+  }));
+
+  assert.equal(isExemptFromAutoSuspension("WLASCICIEL"), true);
+  assert.equal(isExemptFromAutoSuspension("ZARZAD"), true);
+  assert.equal(isExemptFromAutoSuspension("zarzad"), true);
+  assert.equal(isExemptFromAutoSuspension("KIEROWCA"), false);
+  assert.equal(isExemptFromAutoSuspension("DYSPOZYTOR"), false);
+
+  const ownerDecision = evaluateAutoSuspensionEligibility(
+    { role: "WLASCICIEL", status: "ACCEPTED", duties: tenMissedDuties },
+    today
+  );
+  assert.equal(ownerDecision.shouldSuspend, false);
+  assert.equal(ownerDecision.skippedReason, "exempt_role");
+
+  const zarzadDecision = evaluateAutoSuspensionEligibility(
+    { role: "ZARZAD", status: "ACCEPTED", duties: tenMissedDuties },
+    today
+  );
+  assert.equal(zarzadDecision.shouldSuspend, false);
+  assert.equal(zarzadDecision.skippedReason, "exempt_role");
+
+  const driverDecision = evaluateAutoSuspensionEligibility(
+    { role: "KIEROWCA", status: "ACCEPTED", duties: tenMissedDuties },
+    today
+  );
+  assert.equal(driverDecision.shouldSuspend, true);
+  assert.equal(driverDecision.skippedReason, null);
+  assert.equal(driverDecision.stats.netUnfulfilledCount, SUSPENSION_THRESHOLD);
+
+  const dispatcherDecision = evaluateAutoSuspensionEligibility(
+    { role: "DYSPOZYTOR", status: "ACCEPTED", duties: tenMissedDuties },
+    today
+  );
+  assert.equal(dispatcherDecision.shouldSuspend, true);
+  assert.equal(dispatcherDecision.skippedReason, null);
 });
