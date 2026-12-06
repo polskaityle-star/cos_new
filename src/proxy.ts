@@ -29,6 +29,17 @@ export async function proxy(req: NextRequest) {
   }
 
   const role = ((token.role as string) || "").toUpperCase();
+  const isSuspended = Boolean(token.suspended);
+
+  // Konto zawieszone nie ma dostępu do panelu ani API zarządu (może korzystać tylko z /panel/kierowca w celu odwieszenia)
+  if (isSuspended) {
+    if (pathname.startsWith("/panel/zarzad")) {
+      return NextResponse.redirect(new URL("/panel/kierowca", req.url));
+    }
+    if (pathname.startsWith("/api/panel/zarzad")) {
+      return NextResponse.json({ message: "Konto jest zawieszone. Brak dostępu do panelu zarządu." }, { status: 403 });
+    }
+  }
 
   // Model uprawnień (G9):
   // Rola KIEROWCA ma dostęp wyłącznie do /panel/kierowca oraz /api/panel/kierowca/*.

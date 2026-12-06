@@ -297,7 +297,7 @@ export default function LoginPage() {
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   className="w-full bg-slate-900 border border-slate-600 rounded px-3 py-2 outline-none focus:border-amber-500 text-white text-sm"
-                  placeholder="Minimum 4 znaki"
+                  placeholder="Minimum 8 znaków"
                 />
               </div>
 

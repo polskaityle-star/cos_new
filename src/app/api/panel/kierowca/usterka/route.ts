@@ -1,7 +1,6 @@
 import { assertSameOrigin } from "@/lib/csrf";
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
+import { requireActiveDriverSession } from "@/lib/guards";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -25,11 +24,9 @@ export async function POST(req: Request) {
   const csrfError = assertSameOrigin(req);
   if (csrfError) return csrfError;
 
-  const session = await getServerSession(authOptions);
-
-  if (!session || !session.user) {
-    return NextResponse.json({ message: "Brak autoryzacji" }, { status: 401 });
-  }
+  const guard = await requireActiveDriverSession();
+  if (!guard.ok) return guard.response;
+  const session = guard.session;
 
   // Rate limit: 5 zgłoszeń na godzinę na użytkownika
   const rlKey = `defect:user:${session.user.id}`;

@@ -9,5 +9,6 @@ export const dynamic = "force-dynamic";
 export default async function PanelIndex() {
   const session = await getServerSession(authOptions);
   if (!session?.user) redirect("/login");
-  redirect(canAccessManagementPanel(session.user.role) ? "/panel/zarzad" : "/panel/kierowca");
+  const canManage = !session.user.suspended && canAccessManagementPanel(session.user.role);
+  redirect(canManage ? "/panel/zarzad" : "/panel/kierowca");
 }

@@ -1,7 +1,6 @@
 import { assertSameOrigin } from "@/lib/csrf";
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
+import { requireManagementSession } from "@/lib/guards";
 import { prisma } from "@/lib/prisma";
 import { canManageUsers } from "@/lib/roles";
 import { syncDiscordRoles } from "@/lib/discord";
@@ -13,10 +12,8 @@ export async function POST(req: Request) {
   const csrfError = assertSameOrigin(req);
   if (csrfError) return csrfError;
 
-  const session = await getServerSession(authOptions);
-  if (!session?.user || !canManageUsers(session.user.role)) {
-    return NextResponse.json({ message: "Brak uprawnień" }, { status: 403 });
-  }
+  const guard = await requireManagementSession(canManageUsers);
+  if (!guard.ok) return guard.response;
 
   const url = new URL(req.url);
   const body = await req.json().catch(() => null);

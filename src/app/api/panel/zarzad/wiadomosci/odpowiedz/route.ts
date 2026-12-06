@@ -1,7 +1,6 @@
 import { assertSameOrigin } from "@/lib/csrf";
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
+import { requireManagementSession } from "@/lib/guards";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -12,18 +11,34 @@ export async function POST(req: Request) {
   const csrfError = assertSameOrigin(req);
   if (csrfError) return csrfError;
 
-  const session = await getServerSession(authOptions);
-
-  if (!session || !session.user || !canAccessManagementPanel(session.user.role)) {
-    return NextResponse.json({ message: "Brak uprawnień" }, { status: 403 });
-  }
+  const guard = await requireManagementSession(canAccessManagementPanel);
+  if (!guard.ok) return guard.response;
+  const session = guard.session;
 
   const formData = await req.formData();
-  const notificationId = formData.get("notificationId") as string;
-  const replyText = (formData.get("replyText") as string)?.trim();
+  const rawNotificationId = formData.get("notificationId");
+  const notificationId = typeof rawNotificationId === "string" ? rawNotificationId.trim() : "";
+  const rawReplyText = formData.get("replyText");
+  const replyText = typeof rawReplyText === "string" ? rawReplyText.trim() : "";
 
   if (!notificationId || !replyText) {
     return NextResponse.json({ message: "Brak ID wiadomości lub treści odpowiedzi" }, { status: 400 });
+  }
+  if (replyText.length > 2000) {
+    return NextResponse.json({ message: "Odpowiedź może mieć maksymalnie 2000 znaków" }, { status: 400 });
+  }
+
+  const existing = await prisma.driverNotification.findUnique({
+    where: { id: notificationId },
+  });
+  if (!existing) {
+    return NextResponse.json({ message: "Wiadomość nie istnieje" }, { status: 404 });
+  }
+  if (existing.direction !== "TO_MANAGEMENT") {
+    return NextResponse.json({ message: "Nieprawidłowy kierunek wiadomości" }, { status: 400 });
+  }
+  if (existing.reply) {
+    return NextResponse.json({ message: "Na tę wiadomość udzielono już odpowiedzi" }, { status: 409 });
   }
 
   const roleLabel = getRoleLabel(session.user.role);

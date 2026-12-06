@@ -6,6 +6,7 @@ import Link from "next/link";
 import { sortBrigades, getDayLabel, getDayBadgeClass, isPeakBrigade, getBrigadeTypeBadgeClass } from "@/lib/brigades";
 import { getRoleLabel, getRoleBadgeClass, canAccessManagementPanel } from "@/lib/roles";
 import { isSafeImageUrl } from "@/lib/files";
+import { computeMissedDutyStats } from "@/lib/suspension";
 import DriverEtatModal from "@/components/DriverEtatModal";
 import AvatarManager from "@/components/AvatarManager";
 import DriverRequestForm from "@/components/DriverRequestForm";
@@ -111,41 +112,16 @@ export default async function DriverPanel() {
     ? allVehicles.filter((v) => v.carrier === driverCarrier)
     : allVehicles;
 
-  // Wymóg 10 i 11: Niezaliczone służby (data z przeszłości bez zatwierdzonego raportu)
+  // Wymóg 10 i 11: Niezaliczone służby (pomija CANCELLED oraz raporty ACCEPTED/PENDING)
   // Służby dodatkowe z zatwierdzonym raportem odliczają się od niezaliczonych służb (1:1)
-  const now = new Date();
-  const todayStr = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Warsaw" }).format(now);
+  const {
+    grossMissedCount,
+    compensatedExtraCount,
+    netUnfulfilledCount: unfulfilledCount,
+  } = computeMissedDutyStats(duties);
 
-  const grossMissedDuties = duties.filter((d) => {
-    const dDateStr = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Warsaw" }).format(new Date(d.date));
-    const isExtraDuty = Boolean(d.isExtra || d.notes?.toLowerCase().includes("dodatkow"));
-    if (dDateStr < todayStr && !isExtraDuty) {
-      const isAccepted = d.report?.status === "ACCEPTED";
-      return !isAccepted;
-    }
-    return false;
-  });
-
-  const compensatedExtraDuties = duties.filter((d) => {
-    const isExtraDuty = Boolean(d.isExtra || d.notes?.toLowerCase().includes("dodatkow"));
-    return isExtraDuty && d.report?.status === "ACCEPTED";
-  });
-
-  const netUnfulfilledCount = Math.max(0, grossMissedDuties.length - compensatedExtraDuties.length);
-  const unfulfilledCount = netUnfulfilledCount;
-
-  // Wymóg 5: Przy 10 niezaliczonych służbach konto zostaje zawieszone, a stały pojazd odebrany (etat bez zmian)
-  let isSuspended = currentUser?.suspended || unfulfilledCount >= 10;
-  if (unfulfilledCount >= 10 && (!currentUser?.suspended || currentUser?.assignedVehicleId)) {
-    await prisma.user.update({
-      where: { id: session.user.id },
-      data: {
-        suspended: true,
-        assignedVehicleId: null,
-      },
-    });
-    isSuspended = true;
-  }
+  // Wymóg 5: Stan zawieszenia czytany wyłącznie z bazy (automatyczne zawieszanie wykonuje reviewReport oraz cron)
+  const isSuspended = Boolean(currentUser?.suspended);
 
   const scheduledDuties = duties.filter((d) => d.status === "SCHEDULED");
   const completedDuties = duties.filter((d) => d.status === "COMPLETED");
@@ -239,7 +215,7 @@ export default async function DriverPanel() {
               <span className="text-2xl">🚫</span> KONTO KIEROWCY ZAWIESZONE ({unfulfilledCount} niezaliczonych służb netto)
             </div>
             <p className="text-xs text-red-300">
-              Przekroczono limit 10 niezaliczonych służb (Zaległe z przeszłości: {grossMissedDuties.length}, odrobione przez dodatkowe służby: {compensatedExtraDuties.length}).
+              Przekroczono limit 10 niezaliczonych służb (Zaległe z przeszłości: {grossMissedCount}, odrobione przez dodatkowe służby: {compensatedExtraCount}).
               Zgodnie z regulaminem Twój stały pojazd został zwolniony (Twój etat pozostaje bez zmian).
               Aby odblokować możliwość wykonywania służb, musisz złożyć poniżej <b>Wniosek o odwieszenie konta</b> do Zarządu.
             </p>
@@ -259,7 +235,7 @@ export default async function DriverPanel() {
             </div>
             <p className="text-xs text-amber-300">
               Zalecamy jak najszybsze nadrobienie zaległości poprzez złożenie <b>Wniosku o dodatkową służbę</b> (każda zaliczona służba dodatkowa redukuje liczbę zaległości o 1).
-              Zaległe z przeszłości: <b>{grossMissedDuties.length}</b>, odrobione przez służby dodatkowe: <b>{compensatedExtraDuties.length}</b>. Pamiętaj: przy 10 niezaliczonych służbach konto zostanie automatycznie zawieszone!
+              Zaległe z przeszłości: <b>{grossMissedCount}</b>, odrobione przez służby dodatkowe: <b>{compensatedExtraCount}</b>. Pamiętaj: przy 10 niezaliczonych służbach konto zostanie automatycznie zawieszone!
             </p>
           </div>
           <a
@@ -269,10 +245,10 @@ export default async function DriverPanel() {
             Złóż wniosek o dodatkową służbę &darr;
           </a>
         </div>
-      ) : compensatedExtraDuties.length > 0 && grossMissedDuties.length > 0 ? (
+      ) : compensatedExtraCount > 0 && grossMissedCount > 0 ? (
         <div className="bg-emerald-950/60 border border-emerald-600/70 p-4 rounded-xl text-emerald-200 text-xs flex items-center justify-between gap-4">
           <span>
-            ℹ️ <b>Status bilansu służb:</b> Zaległe z przeszłości: {grossMissedDuties.length}, odrobione przez zaliczone służby dodatkowe: {compensatedExtraDuties.length} (Pozostało do odrobienia netto: {unfulfilledCount}).
+            ℹ️ <b>Status bilansu służb:</b> Zaległe z przeszłości: {grossMissedCount}, odrobione przez zaliczone służby dodatkowe: {compensatedExtraCount} (Pozostało do odrobienia netto: {unfulfilledCount}).
           </span>
         </div>
       ) : null}
@@ -1050,63 +1026,6 @@ export default async function DriverPanel() {
                         >
                           <b>{req.status === "REJECTED" ? "❌ Powód odrzucenia:" : "💬 Notatka Zarządu:"}</b>{" "}
                           {req.responseNotes}
-                        </div>
-                      )}
-                      {req.type === "URLOP" && (
-                        <div className="pt-1.5 flex flex-wrap items-center justify-end gap-1.5 border-t border-slate-800 mt-1.5">
-                          <details className="text-xs">
-                            <summary className="bg-amber-600/80 hover:bg-amber-600 text-white px-2 py-0.5 rounded text-[11px] font-semibold transition-colors flex items-center gap-1 cursor-pointer list-none">
-                              ✏️ Edytuj urlop
-                            </summary>
-                            <form action="/api/panel/kierowca/edytuj-urlop" method="POST" className="mt-2 p-2.5 bg-slate-950 border border-slate-700 rounded-lg space-y-2 text-left w-64 shadow-xl">
-                              <input type="hidden" name="requestId" value={req.id} />
-                              <div>
-                                <label className="block text-[10px] text-slate-400 mb-0.5">Od kiedy:</label>
-                                <input
-                                  type="date"
-                                  name="dateStart"
-                                  required
-                                  defaultValue={req.dateStart ? new Date(req.dateStart).toISOString().split("T")[0] : ""}
-                                  className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"
-                                />
-                              </div>
-                              <div>
-                                <label className="block text-[10px] text-slate-400 mb-0.5">Do kiedy:</label>
-                                <input
-                                  type="date"
-                                  name="dateEnd"
-                                  required
-                                  defaultValue={req.dateEnd ? new Date(req.dateEnd).toISOString().split("T")[0] : ""}
-                                  className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"
-                                />
-                              </div>
-                              <div>
-                                <label className="block text-[10px] text-slate-400 mb-0.5">Powód urlopu:</label>
-                                <input
-                                  type="text"
-                                  name="reason"
-                                  defaultValue={req.reason || ""}
-                                  placeholder="np. Zmiana terminu wyjazdu"
-                                  className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"
-                                />
-                              </div>
-                              <button
-                                type="submit"
-                                className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-1 px-2 rounded text-xs transition cursor-pointer"
-                              >
-                                💾 Zapisz zmiany
-                              </button>
-                            </form>
-                          </details>
-
-                          <form action={`/api/panel/kierowca/usun-urlop?requestId=${req.id}`} method="POST">
-                            <button
-                              type="submit"
-                              className="bg-red-600/70 hover:bg-red-600 text-white px-2 py-0.5 rounded text-[11px] font-semibold transition-colors flex items-center gap-1 cursor-pointer"
-                            >
-                              🗑️ Usuń urlop
-                            </button>
-                          </form>
                         </div>
                       )}
                       <div className="text-[10px] text-slate-500 mt-1">

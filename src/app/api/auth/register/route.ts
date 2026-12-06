@@ -67,9 +67,12 @@ export async function POST(req: Request) {
       }
 
       const isOwner = currentCount === 0;
-      if (isOwner && process.env.OWNER_SETUP_TOKEN) {
+      if (isOwner) {
+        const expectedToken = process.env.OWNER_SETUP_TOKEN?.trim();
+        if (!expectedToken) {
+          throw new Error("OWNER_SETUP_DISABLED");
+        }
         const setupToken = req.headers.get("x-owner-setup-token") || "";
-        const expectedToken = process.env.OWNER_SETUP_TOKEN;
         const setupBuffer = Buffer.from(setupToken);
         const expectedBuffer = Buffer.from(expectedToken);
         const isMatch =
@@ -135,6 +138,12 @@ export async function POST(req: Request) {
     }
     if ((err as Error)?.message === "RESERVED_NICK") {
       return NextResponse.json({ message: "Ten nick jest zarezerwowany." }, { status: 400 });
+    }
+    if ((err as Error)?.message === "OWNER_SETUP_DISABLED") {
+      return NextResponse.json(
+        { message: "Rejestracja pierwszego właściciela wymaga ustawienia zmiennej OWNER_SETUP_TOKEN na serwerze." },
+        { status: 403 }
+      );
     }
     if ((err as Error)?.message === "INVALID_OWNER_SETUP_TOKEN") {
       return NextResponse.json({ message: "Nieprawidłowy lub brakujący token konfiguracji właściciela." }, { status: 403 });

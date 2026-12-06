@@ -122,6 +122,7 @@ export const authOptions: NextAuthOptions = {
           assignedVehicleId: user.assignedVehicleId,
           discordId: user.discordId,
           discordUsername: user.discordUsername,
+          suspended: Boolean(user.suspended),
         };
       },
     }),
@@ -154,17 +155,30 @@ export const authOptions: NextAuthOptions = {
       if (account?.provider === "discord" && account.providerAccountId) {
         const dbUser = await prisma.user.findUnique({ where: { discordId: account.providerAccountId } });
         if (dbUser && dbUser.status === "ACCEPTED") {
+          let finalBadge = dbUser.badgeNumber;
+          if (!finalBadge) {
+            finalBadge = await generateUniqueBadgeNumber(dbUser.role, prisma);
+            try {
+              await prisma.user.update({
+                where: { id: dbUser.id },
+                data: { badgeNumber: finalBadge },
+              });
+            } catch {
+              // ignore
+            }
+          }
           currentUser = {
             id: dbUser.id,
             username: dbUser.username,
             role: dbUser.role,
             carrier: dbUser.carrier,
-            badgeNumber: dbUser.badgeNumber,
+            badgeNumber: finalBadge,
             avatar: dbUser.avatar,
             workingDays: dbUser.workingDays,
             assignedVehicleId: dbUser.assignedVehicleId,
             discordId: dbUser.discordId,
             discordUsername: dbUser.discordUsername,
+            suspended: Boolean(dbUser.suspended),
           } as typeof user;
         }
       }
@@ -176,6 +190,7 @@ export const authOptions: NextAuthOptions = {
         token.badgeNumber = currentUser.badgeNumber || null;
         token.discordId = currentUser.discordId || null;
         token.discordUsername = currentUser.discordUsername || null;
+        token.suspended = Boolean(currentUser.suspended);
         
         // Zabezpieczenie przed przepełnieniem ciasteczka:
         if (currentUser.avatar && (currentUser.avatar.startsWith("http://") || currentUser.avatar.startsWith("https://"))) {
@@ -193,7 +208,18 @@ export const authOptions: NextAuthOptions = {
         try {
           const dbUser = await prisma.user.findUnique({
             where: { id: token.id as string },
-            select: { status: true, badgeNumber: true, username: true, role: true, carrier: true, discordId: true, discordUsername: true },
+            select: {
+              status: true,
+              badgeNumber: true,
+              username: true,
+              role: true,
+              carrier: true,
+              discordId: true,
+              discordUsername: true,
+              suspended: true,
+              workingDays: true,
+              assignedVehicleId: true,
+            },
           });
           if (!dbUser || dbUser.status !== "ACCEPTED") {
             delete token.id;
@@ -206,6 +232,7 @@ export const authOptions: NextAuthOptions = {
             delete token.assignedVehicleId;
             delete token.discordId;
             delete token.discordUsername;
+            delete token.suspended;
             delete token.verifiedAt;
             return token;
           }
@@ -221,11 +248,15 @@ export const authOptions: NextAuthOptions = {
               // ignore
             }
           }
+          token.username = dbUser.username;
           token.badgeNumber = finalBadge || null;
           token.carrier = dbUser.carrier;
           token.role = dbUser.role;
           token.discordId = dbUser.discordId || null;
           token.discordUsername = dbUser.discordUsername || null;
+          token.suspended = Boolean(dbUser.suspended);
+          token.workingDays = dbUser.workingDays || null;
+          token.assignedVehicleId = dbUser.assignedVehicleId || null;
           token.verifiedAt = Date.now();
         } catch {
           // Nie usuwaj od razu token.id i token.role w przypadku chwilowej awarii bazy (grace period 5 min).
@@ -255,6 +286,7 @@ export const authOptions: NextAuthOptions = {
             assignedVehicleId: null,
             discordId: null,
             discordUsername: null,
+            suspended: false,
           },
         };
       }
@@ -269,6 +301,7 @@ export const authOptions: NextAuthOptions = {
         session.user.assignedVehicleId = (token.assignedVehicleId as string) || null;
         session.user.discordId = (token.discordId as string) || null;
         session.user.discordUsername = (token.discordUsername as string) || null;
+        session.user.suspended = Boolean(token.suspended);
       }
       return session;
     },

@@ -1,5 +1,6 @@
 import { prisma } from "./prisma";
 import { COLORS, notifyUser, runAfter } from "./discord";
+import { evaluateAndSuspendDriver } from "./suspension";
 
 export interface ReviewReportOptions {
   reportId: string;
@@ -85,6 +86,9 @@ export async function reviewReport(options: ReviewReportOptions): Promise<Review
   }
 
   if (existingReport.duty) {
+    if (!isAccepted) {
+      await evaluateAndSuspendDriver(existingReport.duty.userId, "report_rejected", true);
+    }
     await runAfter(() =>
       notifyUser(existingReport.duty.userId, [
         {

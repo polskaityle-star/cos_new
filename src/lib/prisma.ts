@@ -10,6 +10,6 @@ function initPrismaClient(): PrismaClient {
   });
 }
 
-export const prisma = global.prisma || initPrismaClient();
+export const prisma = globalThis.prisma ?? initPrismaClient();
 
-if (process.env.NODE_ENV !== "production") global.prisma = prisma;
+globalThis.prisma = prisma;

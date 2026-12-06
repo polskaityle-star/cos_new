@@ -1,16 +1,16 @@
 import { assertSameOrigin } from "@/lib/csrf";
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
+import { requireManagementSession } from "@/lib/guards";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import fs from "fs";
 import path from "path";
 import { canManageFleet } from "@/lib/roles";
+import { detectUploadKind } from "@/lib/files";
 
 const ALLOWED_CARRIERS = ["VMPK", "VBP"];
-const ALLOWED_MIMES = ["image/png", "image/jpeg", "image/webp"];
+const ALLOWED_MIMES = ["image/png", "image/jpeg", "image/jpg", "image/webp"];
 const MIME_TO_EXT: Record<string, string> = {
   "image/png": ".png",
   "image/jpeg": ".jpg",
@@ -21,11 +21,8 @@ export async function POST(req: Request) {
   const csrfError = assertSameOrigin(req);
   if (csrfError) return csrfError;
 
-  const session = await getServerSession(authOptions);
-
-  if (!session || !session.user || !canManageFleet(session.user.role)) {
-    return NextResponse.json({ message: "Brak uprawnień do zarządzania taborem" }, { status: 403 });
-  }
+  const guard = await requireManagementSession(canManageFleet, "Brak uprawnień do zarządzania taborem");
+  if (!guard.ok) return guard.response;
 
   const formData = await req.formData();
   const rawCarrier = formData.get("carrier");
@@ -57,7 +54,7 @@ export async function POST(req: Request) {
     return NextResponse.redirect(url, 303);
   }
 
-  if (isNaN(mileage) || mileage < 0) {
+  if (isNaN(mileage) || mileage < 0 || mileage > 2_000_000_000) {
     const url = new URL("/panel/zarzad", req.url);
     url.searchParams.set("error", "invalid_mileage");
     return NextResponse.redirect(url, 303);
@@ -66,7 +63,9 @@ export async function POST(req: Request) {
   let imageUrl: string | null = null;
 
   if (imageFile && typeof imageFile.arrayBuffer === "function") {
-    if (!ALLOWED_MIMES.includes(imageFile.type)) {
+    const rawMime = (imageFile.type || "").toLowerCase();
+    const normalizedMime = rawMime === "image/jpg" ? "image/jpeg" : rawMime;
+    if (!ALLOWED_MIMES.includes(rawMime)) {
       const url = new URL("/panel/zarzad", req.url);
       url.searchParams.set("error", "invalid_image_type");
       return NextResponse.redirect(url, 303);
@@ -77,11 +76,17 @@ export async function POST(req: Request) {
       return NextResponse.redirect(url, 303);
     }
 
-    const ext = MIME_TO_EXT[imageFile.type] || ".jpg";
+    const ext = MIME_TO_EXT[normalizedMime] || ".jpg";
     const buffer = Buffer.from(await imageFile.arrayBuffer());
+    const detected = detectUploadKind(buffer);
+    if (!detected || `image/${detected}` !== normalizedMime) {
+      const url = new URL("/panel/zarzad", req.url);
+      url.searchParams.set("error", "invalid_image_type");
+      return NextResponse.redirect(url, 303);
+    }
 
     if (process.env.VERCEL) {
-      imageUrl = `data:${imageFile.type};base64,${buffer.toString("base64")}`;
+      imageUrl = `data:${normalizedMime};base64,${buffer.toString("base64")}`;
     } else {
       try {
         const fileName = `veh_${Date.now()}_${Math.random().toString(36).substring(2, 8)}${ext}`;
@@ -92,7 +97,7 @@ export async function POST(req: Request) {
         fs.writeFileSync(path.join(uploadDir, fileName), buffer);
         imageUrl = `/uploads/vehicles/${fileName}`;
       } catch {
-        imageUrl = `data:${imageFile.type};base64,${buffer.toString("base64")}`;
+        imageUrl = `data:${normalizedMime};base64,${buffer.toString("base64")}`;
       }
     }
   }

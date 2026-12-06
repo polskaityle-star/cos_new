@@ -1,75 +1,135 @@
 import { assertSameOrigin } from "@/lib/csrf";
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
+import { requireManagementSession } from "@/lib/guards";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { canManageLines } from "@/lib/roles";
 
+const ALLOWED_CARRIERS = ["VMPK", "VBP"];
+const ALLOWED_BRIGADE_TYPES = ["NORMALNA", "SZCZYTOWA"];
+const TIME_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function isValidTime(val: string | null | undefined): boolean {
+  if (!val) return true;
+  return TIME_REGEX.test(val);
+}
+
 export async function POST(req: Request) {
   const csrfError = assertSameOrigin(req);
   if (csrfError) return csrfError;
 
-  const session = await getServerSession(authOptions);
-
-  if (!session || !session.user || !canManageLines(session.user.role)) {
-    return NextResponse.json({ message: "Brak uprawnień" }, { status: 403 });
-  }
+  const guard = await requireManagementSession(canManageLines);
+  if (!guard.ok) return guard.response;
 
   const formData = await req.formData();
-  const id = formData.get("id") as string;
-  const lineId = formData.get("lineId") as string;
-  const carrier = (formData.get("carrier") as string) || null;
-  const brigadeNumber = formData.get("brigadeNumber") as string;
-  const brigadeType = (formData.get("brigadeType") as string) || "NORMALNA";
-  const startTime = formData.get("startTime") as string;
-  const endTime = formData.get("endTime") as string;
-  const firstStopDeparture = (formData.get("firstStopDeparture") as string) || null;
-  const lastStopArrival = (formData.get("lastStopArrival") as string) || null;
-  const startLocation = formData.get("startLocation") as string;
-  const endLocation = formData.get("endLocation") as string;
+  const getText = (key: string) => {
+    const val = formData.get(key);
+    return typeof val === "string" ? val.trim() : "";
+  };
+  const getOptionalText = (key: string) => {
+    const val = formData.get(key);
+    if (typeof val !== "string") return null;
+    const trimmed = val.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  };
+
+  const id = getText("id");
+  const lineId = getText("lineId");
+  const rawCarrier = getText("carrier");
+  const brigadeNumber = getText("brigadeNumber");
+  const rawBrigadeType = getText("brigadeType") || "NORMALNA";
+  const startTime = getText("startTime");
+  const endTime = getText("endTime");
+  const firstStopDeparture = getOptionalText("firstStopDeparture");
+  const lastStopArrival = getOptionalText("lastStopArrival");
+  const startLocation = getText("startLocation");
+  const endLocation = getText("endLocation");
 
   // Pola dla brygady szczytowej (II wyjazd i zjazd)
-  const startTime2 = formData.get("startTime2") as string;
-  const endTime2 = formData.get("endTime2") as string;
-  const firstStopDeparture2 = (formData.get("firstStopDeparture2") as string) || null;
-  const lastStopArrival2 = (formData.get("lastStopArrival2") as string) || null;
-  const startLocation2 = formData.get("startLocation2") as string;
-  const endLocation2 = formData.get("endLocation2") as string;
+  const startTime2 = getText("startTime2");
+  const endTime2 = getText("endTime2");
+  const firstStopDeparture2 = getOptionalText("firstStopDeparture2");
+  const lastStopArrival2 = getOptionalText("lastStopArrival2");
+  const startLocation2 = getText("startLocation2");
+  const endLocation2 = getText("endLocation2");
 
-  const driverChanges = formData.get("driverChanges") as string;
-  const notes = formData.get("notes") as string;
+  const driverChanges = getOptionalText("driverChanges");
+  const notes = getOptionalText("notes");
 
-  if (id && lineId && brigadeNumber) {
+  if (!id || !lineId || !brigadeNumber) {
+    return NextResponse.json({ message: "Brak wymaganych pól brygady (id, lineId, brigadeNumber)." }, { status: 400 });
+  }
+
+  let finalCarrier: string | null = null;
+  if (rawCarrier) {
+    if (!ALLOWED_CARRIERS.includes(rawCarrier)) {
+      return NextResponse.json({ message: "Nieprawidłowy przewoźnik (dozwolone: VMPK, VBP)." }, { status: 400 });
+    }
+    finalCarrier = rawCarrier;
+  }
+
+  const brigadeType = ALLOWED_BRIGADE_TYPES.includes(rawBrigadeType) ? rawBrigadeType : null;
+  if (!brigadeType) {
+    return NextResponse.json({ message: "Nieprawidłowy typ brygady." }, { status: 400 });
+  }
+
+  if (
+    !isValidTime(startTime) ||
+    !isValidTime(endTime) ||
+    !isValidTime(firstStopDeparture) ||
+    !isValidTime(lastStopArrival) ||
+    !isValidTime(startTime2) ||
+    !isValidTime(endTime2) ||
+    !isValidTime(firstStopDeparture2) ||
+    !isValidTime(lastStopArrival2)
+  ) {
+    return NextResponse.json({ message: "Nieprawidłowy format godziny (wymagany HH:MM)." }, { status: 400 });
+  }
+
+  const lineExists = await prisma.line.findUnique({ where: { id: lineId }, select: { id: true } });
+  if (!lineExists) {
+    return NextResponse.json({ message: "Wybrana linia nie istnieje." }, { status: 404 });
+  }
+
+  try {
     await prisma.brigadeSchedule.update({
       where: { id },
       data: {
         lineId,
-        carrier: carrier || null,
-        brigadeType: brigadeType || "NORMALNA",
+        carrier: finalCarrier,
+        brigadeType,
         brigadeNumber,
-        startTime: startTime || "",
-        endTime: endTime || "",
+        startTime,
+        endTime,
         firstStopDeparture,
         lastStopArrival,
-        startLocation: startLocation || "",
-        endLocation: endLocation || "",
-        startTime2: startTime2 || "",
-        endTime2: endTime2 || "",
+        startLocation,
+        endLocation,
+        startTime2,
+        endTime2,
         firstStopDeparture2,
         lastStopArrival2,
-        startLocation2: startLocation2 || "",
-        endLocation2: endLocation2 || "",
-        driverChanges: driverChanges || null,
-        notes: notes || null,
-      }
+        startLocation2,
+        endLocation2,
+        driverChanges,
+        notes,
+      },
     });
-
-    revalidatePath("/brygady");
-    revalidatePath("/panel/zarzad");
-    revalidatePath("/panel/kierowca");
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code;
+    if (code === "P2002") {
+      return NextResponse.json({ message: "Brygada o tym numerze już istnieje dla wybranej linii." }, { status: 409 });
+    }
+    if (code === "P2025") {
+      return NextResponse.json({ message: "Brygada nie istnieje." }, { status: 404 });
+    }
+    throw err;
   }
+
+  revalidatePath("/brygady");
+  revalidatePath("/panel/zarzad");
+  revalidatePath("/panel/kierowca");
 
   redirect("/panel/zarzad");
 }

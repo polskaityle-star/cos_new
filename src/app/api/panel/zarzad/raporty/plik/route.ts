@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import fs from "fs";
 import path from "path";
 import { canManageRequests } from "@/lib/roles";
+import { isUserSuspendedOrInactiveInDb } from "@/lib/guards";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +15,10 @@ export async function GET(req: Request) {
     const session = await getServerSession(authOptions);
     if (!session || !session.user) {
       return new Response("Brak autoryzacji", { status: 401 });
+    }
+
+    if (await isUserSuspendedOrInactiveInDb(session.user.id)) {
+      return new Response("Konto jest zawieszone. Brak dostępu do panelu zarządu.", { status: 403 });
     }
 
     const { searchParams } = new URL(req.url);

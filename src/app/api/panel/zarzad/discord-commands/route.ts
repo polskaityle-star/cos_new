@@ -1,7 +1,6 @@
 import { assertSameOrigin } from "@/lib/csrf";
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
+import { requireManagementSession } from "@/lib/guards";
 import { canManageUsers } from "@/lib/roles";
 
 export const dynamic = "force-dynamic";
@@ -10,10 +9,8 @@ export async function POST(req: Request) {
   const csrfError = assertSameOrigin(req);
   if (csrfError) return csrfError;
 
-  const session = await getServerSession(authOptions);
-  if (!session?.user || !canManageUsers(session.user.role)) {
-    return NextResponse.json({ message: "Brak uprawnień" }, { status: 403 });
-  }
+  const guard = await requireManagementSession(canManageUsers);
+  if (!guard.ok) return guard.response;
 
   const token = process.env.DISCORD_BOT_TOKEN?.trim();
   const appId = (process.env.DISCORD_APP_ID || process.env.DISCORD_CLIENT_ID)?.trim();

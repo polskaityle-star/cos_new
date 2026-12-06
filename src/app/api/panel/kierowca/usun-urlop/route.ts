@@ -1,7 +1,6 @@
 import { assertSameOrigin } from "@/lib/csrf";
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
+import { requireActiveDriverSession } from "@/lib/guards";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -13,11 +12,9 @@ export async function POST(req: Request) {
   const csrfError = assertSameOrigin(req);
   if (csrfError) return csrfError;
 
-  const session = await getServerSession(authOptions);
-
-  if (!session || !session.user) {
-    return NextResponse.json({ message: "Brak autoryzacji" }, { status: 401 });
-  }
+  const guard = await requireActiveDriverSession();
+  if (!guard.ok) return guard.response;
+  const session = guard.session;
 
   const { searchParams } = new URL(req.url);
   const requestId = searchParams.get("requestId");
@@ -39,6 +36,12 @@ export async function POST(req: Request) {
   if (!isPrivileged) {
     if (vacationReq.userId !== session.user.id || vacationReq.type !== "URLOP") {
       return NextResponse.json({ message: "Brak uprawnień do usunięcia tego wniosku" }, { status: 403 });
+    }
+    if (vacationReq.status !== "PENDING") {
+      return NextResponse.json(
+        { message: "Możesz usunąć wniosek urlopowy wyłącznie w statusie oczekującym (PENDING)." },
+        { status: 400 }
+      );
     }
   }
 
